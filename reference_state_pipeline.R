@@ -244,12 +244,14 @@ read_first_shapefile <- function(dir) {
 # 0. Downloads
 # =============================================================================
 
-# Climate: WorldClim 2.1, 30 arc-sec, 19 bioclim variables (1970-2000), ~10 GB
-download_once(
-  "https://geodata.ucdavis.edu/climate/worldclim/2_1/base/wc2.1_30s_bio.zip",
-  data_path("worldclim", "wc2.1_30s_bio.zip")
-)
-unzip_once(data_path("worldclim", "wc2.1_30s_bio.zip"), data_path("worldclim", "bio"))
+# Climate: CHELSA v2.1 (Karger et al. 2017), 30 arc-sec, 19 bioclim variables
+# (1981-2010), one GeoTIFF per variable, ~100-200 MB each
+bio_files <- data_path("chelsa", str_glue("CHELSA_bio{1:19}_1981-2010_V.2.1.tif"))
+
+walk(bio_files, \(f) download_once(
+  str_glue("https://os.zhdk.cloud.switch.ch/chelsav2/GLOBAL/climatologies/1981-2010/bio/{basename(f)}"),
+  f
+))
 
 # Topography: EarthEnv (Amatulli et al. 2018), 1 km, median of GMTED2010 median
 topo_vars <- c("elevation", "slope", "roughness", "tpi")
@@ -332,16 +334,10 @@ align_to_template <- function(r, method = "bilinear") {
   resample(r, template, method = method)          # same projection, different cells
 }
 
-# Climate: the 19 bioclim files, ordered bio_1 ... bio_19
-bio_files <- tibble(
-  path = list.files(data_path("worldclim", "bio"), "bio_[0-9]+\\.tif$",
-                    full.names = TRUE, recursive = TRUE)
-) %>%
-  mutate(bio_number = as.integer(str_extract(path, "(?<=bio_)[0-9]+(?=\\.tif$)"))) %>%
-  arrange(bio_number) %>%
-  pull(path)
-stopifnot(length(bio_files) == 19)
-
+# Climate: the 19 CHELSA bioclim files (bio_files, step 0), ordered bio1 ... bio19.
+# CHELSA stores values as scaled integers; the PCA scales every variable, so
+# the units do not matter. Its grid is offset from the template by half an
+# arc-second, so it is resampled.
 clim <- cached_rast(out_path("clim.tif"), align_to_template(rast(bio_files)))
 names(clim) <- str_glue("bio{1:19}")
 

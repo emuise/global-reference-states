@@ -40,7 +40,7 @@ All layers are aligned to a single 30 arc-second grid (about 1 km) from 56° S t
 
 | Layer | Source | Notes |
 | --- | --- | --- |
-| Climate | WorldClim 2.1, 30 arc-sec, all 19 bioclim variables | 1970 to 2000 normals; the mismatch with 2021 does not matter for long-term climate |
+| Climate | CHELSA v2.1 (Karger et al. 2017), 30 arc-sec, all 19 bioclim variables | 1981 to 2010 normals; the mismatch with 2021 does not matter for long-term climate. Chosen over WorldClim 2.1 for its later period and its better precipitation in mountains |
 | Topography | EarthEnv (Amatulli et al. 2018), 1 km | Elevation, slope, roughness and TPI (median of GMTED2010 median) |
 | Countries | Natural Earth 1:10m admin 0 | Coded by ADM0_A3; ISO_A3 is "-99" for several countries |
 | Ecoregions | WWF / RESOLVE Ecoregions 2017 | Exact-match stratum; biome and realm used for reporting |
@@ -151,7 +151,7 @@ The caliper value is held at its baseline calibration in every variant except th
 - Many ecoregion × class strata will have focal pixels and no reference pixels. This is a result, not an error, but it is reported separately from the absence of an environmental analog.
 - Matching with replacement lets a few protected pixels serve very many focal pixels.
 - Thresholds are researcher choices and the proportions will move with them.
-- Land cover (2021), human modification (2020) and protected areas (current release filtered to 2021) differ slightly in reference year. Climate normals are 1970 to 2000.
+- Land cover (2021), human modification (2020) and protected areas (current release filtered to 2021) differ slightly in reference year. Climate normals are 1981 to 2010.
 - The global caliper is calibrated mostly from data-rich ecoregions, where reference pixels are close to each other. In sparse ecoregions it may be strict.
 - Whitening gives the lowest retained components the same weight as PC1.
 
