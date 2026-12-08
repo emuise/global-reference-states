@@ -1,0 +1,159 @@
+---
+title: "Global availability of contemporary reference states for biodiversity change detection and attribution"
+running-head: "Global biodiversity reference states"
+article-type: "Research article"
+
+# Authors and affiliations. Affiliation numbers, the corresponding-author
+# mark (*) and the ORCID line on the cover page are generated from this.
+author:
+  - name: Evan Muise
+    orcid: 0000-0003-3404-3220
+    email: evan.muise@ubc.ca
+    corresponding: true
+    affiliations:
+      - ref: aff1
+      - ref: aff2
+affiliations:
+  - id: aff1
+    department: Department of Zoology
+    name: University of British Columbia
+    city: Vancouver
+    country: Canada
+  - id: aff2
+    department: Biodiversity Research Centre
+    name: University of British Columbia
+    city: Vancouver
+    country: Canada
+
+abstract: |
+  Write the abstract here. Word counts for the abstract and main text are
+  calculated automatically and shown on the cover page.
+
+keywords:
+  - contemporary reference states
+  - protected areas
+  - benchmarks
+  - environmental matching
+  - biodiversity change detection and attribution
+
+# Optional extra lines for the cover page (delete if not needed)
+cover-notes:
+  - "**Data availability:** code and outputs will be archived on acceptance."
+
+bibliography: references.bib
+# For the target journal's citation style, download its .csl file from
+# https://www.zotero.org/styles into this folder and uncomment:
+# csl: journal-style.csl
+link-citations: true
+
+filters:
+  - at: pre-ast
+    path: filters/count-words.lua
+  - at: post-quarto
+    path: filters/cover-page.lua
+
+execute:
+  echo: false
+  warning: false
+  message: false
+
+format:
+  pdf:
+    documentclass: article
+    papersize: letter
+    fontsize: 12pt
+    geometry: margin=1in
+    linestretch: 2           # double spaced
+    number-sections: false
+    colorlinks: true
+    mainfont: texgyretermes  # TeX Gyre Termes (Times), from TinyTeX
+    mainfontoptions:
+      - Extension=.otf
+      - UprightFont=*-regular
+      - BoldFont=*-bold
+      - ItalicFont=*-italic
+      - BoldItalicFont=*-bolditalic
+    include-in-header:
+      text: |
+        \usepackage{lineno}   % line numbers (started after the cover page)
+        \renewcommand\linenumberfont{\normalfont\scriptsize}
+        \usepackage{setspace} % line spacing (the cover page is 1.5 spaced)
+  docx:
+    reference-doc: templates/reference.docx   # Times 12 pt, double spaced, line numbers, page numbers
+    number-sections: false
+---
+
+<!--
+HOW TO USE
+  Render both formats:   quarto render manuscript.qmd
+  Only one:              quarto render manuscript.qmd --to pdf   (or --to docx)
+
+  The PDF is for submission; the Word file is for co-authors (track changes,
+  comments). Fold their edits back into this file.
+
+  Page 1 (cover page), page 2 (abstract + keywords) and the start of the
+  main text are assembled by filters/cover-page.lua from the YAML above.
+  Word styles (fonts, spacing, line numbers) live in templates/reference.docx:
+  edit the styles there in Word to change the look of the Word output.
+
+  R chunks: to pull numbers and figures from out/summaries, first run
+  renv::install(c("knitr", "rmarkdown")) in the project. Then add an R
+  chunk with the options
+      #| label: fig-matched
+      #| fig-cap: "Share of land with a reference, by biome."
+  that reads e.g. here::here("out", "summaries", "base_lfl", "by_biome.csv")
+  and draws the plot. Numbers can go straight into sentences as inline R
+  code (a backtick, the letter r, the expression, a backtick).
+
+  Refer to a figure in the text with @fig-matched. Tables use labels
+  tbl-..., and are referred to with @tbl-....
+-->
+
+# Introduction
+
+Contemporary reference states describe what an ecosystem looks like today
+where it is protected and little modified [@mcnellie2020].
+
+# Methods
+
+## Data
+
+
+
+## Reference pool and focal cells
+
+## Environmental space
+
+## Matching and reference counts
+
+## Irreplaceability of protected areas
+
+## Sensitivity analyses
+
+# Results
+
+| Group    | Land with a reference (%) | Land with plenty (%) |
+|----------|--------------------------:|---------------------:|
+| Natural  |                           |                      |
+| Modified |                           |                      |
+
+: Example table: share of unprotected land with at least one, and at least 100, reference cells. {#tbl-example}
+
+@tbl-example shows how tables are numbered and cross-referenced.
+
+# Discussion
+
+# Acknowledgements {.unnumbered}
+
+# Author contributions {.unnumbered}
+
+ERM designed and performed the study. Claude Code Opus 5.5 (Medium) was used to convert matching code from the regional scale with a 30 m grain to a global scale with a 1 km grain. All code was thoroughly inspected for accuracy, and ERM takes full responsibility for any errors. No AI was used in the preparation of the manuscript, including text, figures, and tables.
+
+# Data availability {.unnumbered}
+
+All input data is publicly available, with citations listed in the methods (See @tbl-sources). Code to complete end-to-end processing and figure generation has been archived at Borealias (LINK).
+
+# References {.unnumbered}
+
+::: {#refs}
+:::
