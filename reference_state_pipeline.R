@@ -128,7 +128,8 @@ cfg <- list(
   # Other
   pa_tile = 10,                         # tile size (degrees) for PA rasterization
   near_km = c(1, 5, 10, 25, 50),        # distance-to-PA bins for reporting (km)
-  keep_wc_tiles = FALSE                 # keep raw 10 m WorldCover tiles?
+  keep_wc_tiles = FALSE,                # keep raw 10 m WorldCover tiles?
+  wc_batch = 6                          # WorldCover tiles downloaded in parallel
 )
 
 # Collapsed natural land-cover classes (step 4). The order matters: it breaks
@@ -188,8 +189,23 @@ download_once <- function(url, dest, required = TRUE, tries = 5) {
 
 # Unzip `zip` into `exdir` unless `exdir` already has files in it.
 unzip_once <- function(zip, exdir) {
-  if (!dir.exists(exdir) || length(list.files(exdir, recursive = TRUE)) == 0) {
-    unzip(zip, exdir = exdir)
+  # Re-extract unless every file in the archive is already there: a partial
+  # extraction (e.g. R's internal unzip stopping at a non-ASCII filename on
+  # Windows) must not be mistaken for a finished one.
+  # Non-ASCII names (e.g. WDPA's French docs folder) are skipped: their
+  # encoding in the listing can't be converted on Windows.
+  listed <- unzip(zip, list = TRUE)$Name
+  listed <- listed[!grepl("/$", listed, useBytes = TRUE) & !grepl("[^ -~]", listed, useBytes = TRUE)]
+  if (!all(file.exists(file.path(exdir, listed)))) {
+    # Prefer an external unzip (e.g. Rtools'), which copes with UTF-8 names
+    # and large members better than R's internal one.
+    unzip_bin <- Sys.which("unzip")
+    unzip(zip, exdir = exdir, overwrite = TRUE,
+          unzip = if (nzchar(unzip_bin)) unzip_bin else "internal")
+    missing <- listed[!file.exists(file.path(exdir, listed))]
+    if (length(missing) > 0) {
+      stop("unzip of ", zip, " is incomplete; missing e.g. ", missing[1])
+    }
   }
   exdir
 }
@@ -353,8 +369,11 @@ ghm <- cached_rast(
   out_path("ghm.tif"),
   align_to_template(rast(data_path("ghm", ghm_file_name)), method = "average")
 )
-ghm_sample <- spatSample(ghm, 1e5, na.rm = TRUE)[[1]]
-if (min(ghm_sample) < 0 || max(ghm_sample) > 1) {
+# writeRaster() stores the min / max in the file, so this is instant. (A
+# random spatSample() of the global raster took ~4 minutes on every run.)
+if (!hasMinMax(ghm)) setMinMax(ghm)
+ghm_range <- minmax(ghm)[, 1]
+if (ghm_range[1] < 0 || ghm_range[2] > 1) {
   stop("gHM values outside 0-1; check the scaling of ", ghm_file_name)
 }
 
@@ -420,7 +439,12 @@ read_wdpa_polygons <- function() {
       first()
     return(vect(gdb[1], layer = polygon_layer))
   }
-  list.files(data_path("wdpa", "unz"), "polygons\\.shp$", full.names = TRUE, recursive = TRUE) %>%
+  shps <- list.files(data_path("wdpa", "unz"), "polygons\\.shp$", full.names = TRUE, recursive = TRUE)
+  if (length(shps) == 0) {
+    stop("No WDPA .gdb or *polygons.shp found under ", data_path("wdpa", "unz"),
+         ". Check that the WDPA zip extracted fully.")
+  }
+  shps %>%
     map(vect) %>%
     reduce(rbind)
 }
@@ -483,7 +507,16 @@ filter_protected_areas <- function(pa_polys) {
   kept_polys$pid      <- kept$pid
   kept_polys$strict   <- kept$strict
   kept_polys$area_km2 <- kept$area_km2
-  makeValid(kept_polys[, c("pid", "strict", "area_km2")])
+  kept_polys <- kept_polys[, c("pid", "strict", "area_km2")]
+  rm(pa_polys, attrs)
+  gc()
+
+  # Repair geometries in chunks: makeValid() on all polygons at once can run
+  # out of memory (std::bad_alloc).
+  chunk <- ceiling(seq_len(nrow(kept_polys)) / 10000)
+  split(seq_len(nrow(kept_polys)), chunk) %>%
+    map(\(rows) makeValid(kept_polys[rows, ])) %>%
+    vect()
 }
 
 # 2c. For one tile and one set of PAs, make the two layers (fraction, id).
@@ -518,13 +551,22 @@ pa_layers_for_tile <- function(polys, coverage, tile_grid, tile_name) {
   c(frac, id)
 }
 
+# Marker file for a tile with no PAs (pa_x_y.tif -> pa_x_y.none). The mosaic
+# lists only .tif files, so markers are ignored there.
+no_pa_marker <- function(file) str_replace(file, "\\.tif$", ".none")
+
 # 2d. Rasterize one tile (x0, y0 = lower-left corner) and write it to `file`.
 rasterize_pa_tile <- function(x0, y0, file, pa_polys) {
   tile_ext <- terra::intersect(ext(x0, x0 + cfg$pa_tile, y0, y0 + cfg$pa_tile), ext(template))
   if (is.null(tile_ext)) return(invisible())
 
   tile_polys <- crop(pa_polys, tile_ext)
-  if (nrow(tile_polys) == 0) return(invisible())
+  if (nrow(tile_polys) == 0) {
+    # No PAs here: leave an empty marker so a restart does not redo this
+    # tile (the crop above takes ~15 s per tile).
+    file.create(no_pa_marker(file))
+    return(invisible())
+  }
 
   tile_grid <- init(crop(template, tile_ext), 1)
 
@@ -538,7 +580,10 @@ rasterize_pa_tile <- function(x0, y0, file, pa_polys) {
       pid      = tile_polys$pid[ID],
       strict   = tile_polys$strict[ID],
       area_km2 = tile_polys$area_km2[ID]
-    )
+    ) %>%
+    # A polygon that covers no cell (e.g. a sliver left on the tile edge by
+    # crop()) gets one row with cell = NA. Drop it.
+    filter(!is.na(cell))
 
   strict_layers <- pa_layers_for_tile(
     tile_polys[tile_polys$strict, ], filter(coverage, strict), tile_grid, basename(file)
@@ -552,7 +597,18 @@ rasterize_pa_tile <- function(x0, y0, file, pa_polys) {
 
 # 2e. Run it: filter, rasterize tile by tile, then join the tiles into global layers
 if (!all(file.exists(pa_layer_files))) {
-  pa_polys <- read_wdpa_polygons() %>% filter_protected_areas()
+  # Reading, filtering and repairing the WDPA takes ~6 minutes, so the result
+  # is saved and reused if step 2 is restarted. Written under a temporary
+  # name first, so an interrupted write is not mistaken for a finished one.
+  pa_polys_file <- out_path("pa_polys.gpkg")
+  if (!file.exists(pa_polys_file)) {
+    pa_polys_tmp <- out_path("pa_polys_tmp.gpkg")
+    read_wdpa_polygons() %>%
+      filter_protected_areas() %>%
+      writeVector(pa_polys_tmp, overwrite = TRUE)
+    file.rename(pa_polys_tmp, pa_polys_file)
+  }
+  pa_polys <- vect(pa_polys_file)
 
   tile_dir <- out_path("pa_tiles")
   dir.create(tile_dir, showWarnings = FALSE)
@@ -563,7 +619,7 @@ if (!all(file.exists(pa_layer_files))) {
     y0 = seq(floor(cfg$ymin / cfg$pa_tile) * cfg$pa_tile, cfg$ymax - 1e-9, by = cfg$pa_tile)
   ) %>%
     mutate(file = file.path(tile_dir, str_glue("pa_{x0}_{y0}.tif"))) %>%
-    filter(!file.exists(file)) %>%
+    filter(!file.exists(file), !file.exists(no_pa_marker(file))) %>%
     pwalk(rasterize_pa_tile, pa_polys = pa_polys)
 
   # Join the tiles and extend them to the full template
@@ -645,13 +701,42 @@ worldcover_tile_fractions <- function(src, dst) {
   writeRaster(out, dst, datatype = "FLT4S", overwrite = TRUE)
 }
 
-# Download one tile, aggregate it, then delete the 10 m file.
-process_worldcover_tile <- function(tile, dst) {
-  file_name <- str_glue("ESA_WorldCover_10m_2021_v200_{tile}_Map.tif")
-  src <- data_path("worldcover", "tiles", file_name)
-  url <- str_glue("https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/{file_name}")
+# Where a 10 m tile is downloaded from, and where it is saved
+wc_tile_file <- function(tile) str_glue("ESA_WorldCover_10m_2021_v200_{tile}_Map.tif")
+wc_tile_url  <- function(tile) str_glue("https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/{wc_tile_file(tile)}")
+wc_tile_src  <- function(tile) data_path("worldcover", "tiles", wc_tile_file(tile))
 
-  if (!download_once(url, src, required = FALSE)) {
+# Download several tiles at once. The bucket gives each connection only about
+# 200 KB/s, but parallel connections each get that much, so a batch is
+# several times faster than one tile at a time. multi_download() opens up to
+# 6 connections to one host. A tile that fails here is retried on its own by
+# download_once() in process_worldcover_tile().
+prefetch_worldcover_tiles <- function(tiles) {
+  src  <- wc_tile_src(tiles)
+  todo <- !file.exists(src)
+  if (!any(todo)) return(invisible())
+  dir.create(dirname(src[1]), showWarnings = FALSE, recursive = TRUE)
+
+  result <- tryCatch(
+    curl::multi_download(wc_tile_url(tiles[todo]), str_glue("{src[todo]}.part"),
+                         resume = TRUE, progress = interactive()),
+    error = function(e) NULL
+  )
+  if (is.null(result)) return(invisible())
+  # Rows of `result` are in the order of the URLs given.
+  # 200 = full download, 206 = resumed, 416 = .part was already complete
+  ok <- result$success %in% TRUE & result$status_code %in% c(200, 206, 416)
+  file.rename(result$destfile[ok], src[todo][ok])
+  # A missing tile (403 / 404) leaves an error page in .part: delete it
+  unlink(result$destfile[result$status_code %in% c(403, 404)])
+  invisible()
+}
+
+# Download one tile (unless prefetched), aggregate it, then delete the 10 m file.
+process_worldcover_tile <- function(tile, dst) {
+  src <- wc_tile_src(tile)
+
+  if (!download_once(wc_tile_url(tile), src, required = FALSE)) {
     warning("Missing WorldCover tile ", tile)
     return(invisible())
   }
@@ -674,7 +759,11 @@ vect(data_path("worldcover", "esa_worldcover_grid.geojson")) %>%
   ) %>%
   filter(lat + 3 > cfg$ymin, lat < cfg$ymax, !file.exists(dst)) %>%
   select(tile, dst) %>%
-  pwalk(process_worldcover_tile)
+  split(ceiling(seq_len(nrow(.)) / cfg$wc_batch)) %>%
+  walk(\(batch) {
+    prefetch_worldcover_tiles(batch$tile)
+    pwalk(batch, process_worldcover_tile)
+  })
 
 # Join the 1 km tiles into one global 11-layer raster
 wc <- list.files(wc_frac_dir, "\\.tif$", full.names = TRUE) %>%
